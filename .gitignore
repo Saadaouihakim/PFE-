@@ -1,0 +1,26 @@
+# Ignorer les modèles LLM (fichiers lourds)
+llm/
+models/
+*.gguf
+*.bin
+*.safetensors
+*.pt
+*.pth
+*.onnx
+Modelfile
+
+# Ignorer les logs
+logs/
+
+# Ignorer les credentials sensibles
+credentials/
+
+# Ignorer les fichiers temporaires
+__pycache__/
+*.pyc
+*.pyo
+.env
+*.zip
+
+# Ignorer les données volumineuses
+*.csv
