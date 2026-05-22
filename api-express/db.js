@@ -1,4 +1,5 @@
-require('dotenv').config({ path: '/home/saadaoui/PFE/api-express/.env' });
+const path = require('path');
+require('dotenv').config({ path: path.join(__dirname, '.env') });
 
 const mysql = require('mysql2/promise');
 

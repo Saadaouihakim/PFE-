@@ -1,9 +1,15 @@
-require('dotenv').config({ path: '/home/saadaoui/PFE/api-express/.env' });
-console.log('DB_USER:', process.env.DB_USER);
+require('dotenv').config();
+
+// Timezone configurable via .env : CABINET_TIMEZONE=Europe/Paris
+// Exemples : 'Europe/Paris', 'Africa/Tunis', 'Africa/Casablanca', 'Europe/Brussels'
+process.env.TZ = process.env.CABINET_TIMEZONE || 'Europe/Paris';
+console.log(`[APP] Timezone : ${process.env.TZ}`);
+
 const express = require('express');
 const cron    = require('node-cron');
+
 const { syncDisponibilites } = require('./services/syncCalendar');
-const routes  = require('./routes/index');
+const routes                 = require('./routes/index');
 
 const app = express();
 app.use(express.json());
@@ -20,20 +26,24 @@ syncDisponibilites()
   .then(() => console.log('[APP] Sync initiale terminée'))
   .catch(err => console.error('[APP] Erreur sync initiale :', err.message));
 
-app.listen(process.env.PORT || 3000, () => {
-  console.log(`\n[APP] ════ API Cabinet Dentaire démarrée ════`);
-  console.log(`[APP] http://localhost:${process.env.PORT || 3001}`);
-  console.log(`[APP] Endpoints disponibles :`);
-  console.log(`      GET  /api/health`);
-  console.log(`      GET  /api/doctors`);
-  console.log(`      GET  /api/doctors/:id`);
-  console.log(`      POST /api/patients`);
-  console.log(`      GET  /api/disponibilites?doctor_id=1&date=YYYY-MM-DD`);
-  console.log(`      GET  /api/disponibilite/:doctorId/:date`);
-  console.log(`      POST /api/syncDisponibilite`);
-  console.log(`      POST /api/appointments`);
-  console.log(`      POST /api/rdv/creer`);
-  console.log(`      POST /api/mistral`);
-  console.log(`      POST /api/sync`);
-  console.log(`      GET  /api/logs`);
+const PORT = process.env.PORT || 3000;
+app.listen(PORT, () => {
+  console.log(`\n[APP] ════ API Cabinet Dentaire ════`);
+  console.log(`[APP] http://localhost:${PORT}`);
+  console.log(`[APP] Timezone : ${process.env.TZ}`);
+  console.log(`\n[APP] Endpoints :`);
+  console.log(`  GET  /api/health`);
+  console.log(`  GET  /api/doctors`);
+  console.log(`  GET  /api/doctors/context`);
+  console.log(`  GET  /api/doctors/:id`);
+  console.log(`  PUT  /api/doctors/:id`);
+  console.log(`  POST /api/patients`);
+  console.log(`  GET  /api/disponibilites?doctor_id=&date=`);
+  console.log(`  GET  /api/disponibilite/:doctorId/:date`);
+  console.log(`  POST /api/syncDisponibilite`);
+  console.log(`  POST /api/rdv/creer`);
+  console.log(`  POST /api/appointments`);
+  console.log(`  POST /api/mistral`);
+  console.log(`  POST /api/sync`);
+  console.log(`  GET  /api/logs`);
 });
