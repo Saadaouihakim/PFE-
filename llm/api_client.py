@@ -3,17 +3,23 @@
 api_client.py — Client HTTP pour l'API Express du cabinet dentaire.
 
 Toutes les opérations agenda passent par l'API REST Express (Node.js) :
-  - GET    /api/disponibilites           → créneaux libres
-  - GET    /api/doctors                  → liste des praticiens
-  - POST   /api/rdv/creer                → réservation (Google Calendar + MySQL)
-  - GET    /api/patients                 → liste patients
-  - GET    /api/patients/:id             → patient par ID
-  - GET    /api/patients/phone/:phone    → recherche par téléphone
-  - POST   /api/patients                 → créer patient
-  - PUT    /api/patients/:id             → modifier patient
-  - DELETE /api/patients/:id             → supprimer patient
-  - POST   /api/email/envoyer            → envoyer email
-  - GET    /api/health                   → santé de l'API
+  - GET    /api/disponibilites              → créneaux libres
+  - GET    /api/doctors                     → liste des praticiens
+  - POST   /api/rdv/creer                   → réservation (Google Calendar + MySQL)
+  - PUT    /api/appointments/:id            → modifier un RDV                🆕
+  - PATCH  /api/appointments/:id/cancel     → annuler un RDV                 🆕
+  - GET    /api/appointments/patient/:id    → RDV actifs d'un patient        🆕
+  - GET    /api/patients                    → liste patients
+  - GET    /api/patients/:id                → patient par ID
+  - GET    /api/patients/phone/:phone       → recherche par téléphone
+  - POST   /api/patients                    → créer patient
+  - PUT    /api/patients/:id                → modifier patient
+  - DELETE /api/patients/:id                → supprimer patient
+  - GET    /api/config                      → configuration du cabinet       🆕
+  - GET    /api/config/:cle                 → une clé de configuration       🆕
+  - POST   /api/conversations/save          → enregistrement batch d'appel   🆕
+  - POST   /api/email/envoyer               → envoyer email
+  - GET    /api/health                      → santé de l'API
 
 URL de base : variable d'environnement EXPRESS_API_URL
               (défaut : http://localhost:3000/api)
@@ -54,7 +60,7 @@ def _get(path: str, params: Optional[Dict[str, Any]] = None) -> Optional[Any]:
         logger.error("Timeout sur GET %s", path)
     except requests.exceptions.HTTPError as exc:
         if exc.response.status_code == 404:
-            # 404 est souvent légitime (patient introuvable), pas d'erreur log
+            # 404 souvent légitime (patient introuvable), pas d'erreur log
             return None
         logger.error(
             "HTTP %s sur GET %s : %s",
@@ -98,12 +104,41 @@ def _put(path: str, payload: Dict[str, Any]) -> Optional[Any]:
     except requests.exceptions.Timeout:
         logger.error("Timeout sur PUT %s", path)
     except requests.exceptions.HTTPError as exc:
-        logger.error(
-            "HTTP %s sur PUT %s : %s",
-            exc.response.status_code, path, exc.response.text[:200],
-        )
+        # On remonte le corps de l'erreur métier (ex: créneau pris, RDV introuvable)
+        try:
+            return exc.response.json()
+        except Exception:
+            logger.error(
+                "HTTP %s sur PUT %s : %s",
+                exc.response.status_code, path, exc.response.text[:200],
+            )
     except Exception:
         logger.exception("Erreur PUT %s", path)
+    return None
+
+
+def _patch(path: str, payload: Optional[Dict[str, Any]] = None) -> Optional[Any]:
+    """PATCH générique avec gestion d'erreur unifiée."""
+    url = f"{API_BASE}{path}"
+    try:
+        resp = _session.patch(url, json=payload or {}, timeout=API_TIMEOUT)
+        resp.raise_for_status()
+        return resp.json()
+    except requests.exceptions.ConnectionError:
+        logger.error("API Express non accessible : %s", url)
+    except requests.exceptions.Timeout:
+        logger.error("Timeout sur PATCH %s", path)
+    except requests.exceptions.HTTPError as exc:
+        # On remonte le corps de l'erreur métier
+        try:
+            return exc.response.json()
+        except Exception:
+            logger.error(
+                "HTTP %s sur PATCH %s : %s",
+                exc.response.status_code, path, exc.response.text[:200],
+            )
+    except Exception:
+        logger.exception("Erreur PATCH %s", path)
     return None
 
 
@@ -304,12 +339,15 @@ def create_patient(
     name: str,
     phone: Optional[str] = None,
     email: Optional[str] = None,
+    address: Optional[str] = None,
 ) -> Optional[Dict[str, Any]]:
     payload = {"name": name}
     if phone:
         payload["phone"] = phone
     if email:
         payload["email"] = email
+    if address:
+        payload["address"] = address
 
     data = _post("/patients", payload)
     logger.info("create_patient → réponse brute : %s", data)
@@ -317,11 +355,14 @@ def create_patient(
     if not data:
         return None
 
-    # ✅ Accepte "patientId" (format Express) ET "id" (format standard)
+    # Accepte "patientId" (format Express) ET "id" (format standard)
     patient_id = data.get("patientId") or data.get("id")
     if patient_id:
         logger.info("Patient créé : %s (id=%s)", name, patient_id)
-        return {"id": patient_id, "name": name, "phone": phone, "email": email}
+        return {
+            "id": patient_id, "name": name,
+            "phone": phone, "email": email, "address": address,
+        }
 
     logger.error("create_patient → format inattendu : %s", data)
     return None
@@ -332,6 +373,7 @@ def update_patient(
     name: Optional[str] = None,
     phone: Optional[str] = None,
     email: Optional[str] = None,
+    address: Optional[str] = None,
 ) -> Optional[Dict[str, Any]]:
     """Met à jour un patient (mise à jour partielle)."""
     payload: Dict[str, Any] = {}
@@ -341,6 +383,8 @@ def update_patient(
         payload["phone"] = phone
     if email is not None:
         payload["email"] = email
+    if address is not None:
+        payload["address"] = address
 
     if not payload:
         logger.warning("update_patient(%d) : aucun champ à modifier", patient_id)
@@ -397,6 +441,105 @@ def reserver_rdv(
     rdv = RendezVous(data)
     logger.info("RDV créé : %s (event=%s)", rdv.resume(), rdv.google_event_id)
     return rdv
+
+
+# ═══════════════════════════════════════════════════════════════════════
+# 🆕 API : APPOINTMENTS — modification / annulation / lecture
+# ═══════════════════════════════════════════════════════════════════════
+
+def update_appointment(
+    appointment_id: int,
+    date: Optional[str] = None,
+    time: Optional[str] = None,
+    reason: Optional[str] = None,
+) -> Optional[Dict[str, Any]]:
+    """
+    Modifie un RDV existant via PUT /api/appointments/:id.
+    Au moins un des paramètres date / time / reason doit être fourni.
+
+    Retourne le dict de réponse de l'API (avec success: bool).
+    """
+    payload: Dict[str, Any] = {}
+    if date is not None:
+        payload["date"] = date
+    if time is not None:
+        payload["time"] = time
+    if reason is not None:
+        payload["reason"] = reason
+
+    if not payload:
+        logger.warning("update_appointment(%d) : aucun champ à modifier", appointment_id)
+        return {"success": False, "message": "Aucun champ à modifier"}
+
+    data = _put(f"/appointments/{appointment_id}", payload)
+    if data and data.get("success"):
+        logger.info("RDV mis à jour : id=%d", appointment_id)
+    return data
+
+
+def cancel_appointment(appointment_id: int) -> Optional[Dict[str, Any]]:
+    """Annule un RDV via PATCH /api/appointments/:id/cancel."""
+    data = _patch(f"/appointments/{appointment_id}/cancel")
+    if data and data.get("success"):
+        logger.info("RDV annulé : id=%d", appointment_id)
+    return data
+
+
+def get_active_appointments(patient_id: int) -> List[Dict[str, Any]]:
+    """Liste les RDV actifs (futurs, non annulés) d'un patient."""
+    data = _get(f"/appointments/patient/{patient_id}")
+    return data if isinstance(data, list) else []
+
+
+# ═══════════════════════════════════════════════════════════════════════
+# 🆕 API : CONFIG CABINET
+# ═══════════════════════════════════════════════════════════════════════
+
+def get_cabinet_config(cle: Optional[str] = None) -> Optional[Any]:
+    """
+    Récupère la configuration du cabinet via GET /api/config.
+    Si `cle` est fournie, retourne uniquement cette valeur ; sinon tout.
+    """
+    if cle:
+        return _get(f"/config/{cle}")
+    return _get("/config")
+
+
+# ═══════════════════════════════════════════════════════════════════════
+# 🆕 API : CONVERSATIONS (enregistrement batch)
+# ═══════════════════════════════════════════════════════════════════════
+
+def save_conversation(
+    phone_number: str,
+    messages: List[Dict[str, str]],
+    patient_id: Optional[int] = None,
+    duration: Optional[float] = None,
+    summary: Optional[str] = None,
+    recording_url: Optional[str] = None,
+) -> Optional[Dict[str, Any]]:
+    """
+    Persiste une conversation complète et tous ses messages côté MySQL
+    en une seule transaction.
+
+    Appelé par ConversationManager.end_call() à la fin de chaque appel.
+    """
+    payload = {
+        "phoneNumber":  phone_number or "",
+        "patientId":    patient_id,
+        "duration":     int(duration) if duration is not None else None,
+        "summary":      summary,
+        "recordingUrl": recording_url,
+        "messages":     messages,
+    }
+    data = _post("/conversations/save", payload)
+    if data and data.get("success"):
+        logger.info(
+            "Conversation enregistrée : id=%s (%s messages)",
+            data.get("conversationId"), data.get("messageCount"),
+        )
+        return data
+    logger.error("Échec enregistrement conversation pour %s", phone_number)
+    return None
 
 
 # ═══════════════════════════════════════════════════════════════════════

@@ -1,14 +1,36 @@
+// backend/routes/index.js
+// ═══════════════════════════════════════════════════════════════════════
+// Routes principales de l'API Express du cabinet dentaire
+// ═══════════════════════════════════════════════════════════════════════
+
 const express = require('express');
 const router  = express.Router();
 const db      = require('../db');
 
-const { getDoctors, getDoctorById, updateDoctor, getDoctorsForLLM }  = require('../controllers/doctorController');
-const { createPatient, findOrCreatePatient }                          = require('../controllers/patientController');
-const { createAppointment, createAppointmentWithCalendar }            = require('../controllers/appointmentController');
-const { getCreneauxLibres, getDisponibilite, upsertDisponibilite }    = require('../controllers/occupationController')
-const { insertLog, getRecentLogs }                                    = require('../controllers/syncLogController');
-const { analyzeWithMistral }                                          = require('../controllers/mistralController');
-const { syncDisponibilites }                                          = require('../services/syncCalendar');
+const { getDoctors, getDoctorById, updateDoctor, getDoctorsForLLM } = require('../controllers/doctorController');
+const { createPatient, findOrCreatePatient }                        = require('../controllers/patientController');
+const {
+  createAppointment,
+  createAppointmentWithCalendar,
+  updateAppointment,        // 🆕
+  cancelAppointment,        // 🆕
+  getActiveAppointmentsByPatient, // 🆕
+}                                                                   = require('../controllers/appointmentController');
+const { getCreneauxLibres, getDisponibilite, upsertDisponibilite }  = require('../controllers/occupationController');
+const { insertLog, getRecentLogs }                                  = require('../controllers/syncLogController');
+const { analyzeWithMistral }                                        = require('../controllers/mistralController');
+const { syncDisponibilites }                                        = require('../services/syncCalendar');
+
+// 🆕 Cabinet config
+const configCtrl = require('../controllers/cabinetConfigController');
+
+// 🆕 Conversations
+const {
+  getAllConversations,
+  getConversationById,
+  getConversationsByPatient,
+  saveFullConversation,
+} = require('../controllers/conversationController');
 
 // ══════════════════════════════════════════════════════
 // HEALTH CHECK
@@ -31,7 +53,6 @@ router.get('/health', async (req, res) => {
 // DOCTORS
 // ══════════════════════════════════════════════════════
 
-// Liste de tous les médecins
 router.get('/doctors', async (req, res) => {
   try {
     res.json(await getDoctors());
@@ -40,13 +61,6 @@ router.get('/doctors', async (req, res) => {
   }
 });
 
-/**
- * GET /api/doctors/context
- * Retourne les médecins formatés pour le LLM (Python ou mistralController).
- * Appelé par api_client.py au démarrage pour synchroniser les noms.
- *
- * Réponse : { "context": "id=1 | Dr Dupont | spécialité : chirurgie\n..." }
- */
 router.get('/doctors/context', async (req, res) => {
   try {
     const context = await getDoctorsForLLM();
@@ -56,7 +70,6 @@ router.get('/doctors/context', async (req, res) => {
   }
 });
 
-// Un médecin par ID
 router.get('/doctors/:id', async (req, res) => {
   try {
     const doctor = await getDoctorById(req.params.id);
@@ -67,14 +80,6 @@ router.get('/doctors/:id', async (req, res) => {
   }
 });
 
-/**
- * PUT /api/doctors/:id
- * Renomme un médecin et/ou met à jour sa spécialité.
- *
- * Usage : aligner "Doctor A" (Google Calendar) avec "Dr Dupont" (scenarios.csv).
- *
- * Body : { "name": "Dr Dupont", "specialty": "chirurgie, implantologie" }
- */
 router.put('/doctors/:id', async (req, res) => {
   try {
     const { name, specialty, email, phone } = req.body;
@@ -102,20 +107,18 @@ const {
   deletePatient,
 } = require('../controllers/patientController');
 
-// POST — créer un patient
 router.post('/patients', async (req, res) => {
   try {
-    const { name, email, phone } = req.body;
+    const { name, email, phone, address } = req.body;
     if (!name) return res.status(400).json({ error: 'name est requis' });
-    const id = await createPatient(name, email, phone);
-    res.json({ id: id });           // ✅ "id" au lieu de "patientId"
+    const id = await createPatient(name, email, phone, address);
+    res.json({ id: id });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
 });
 
-// GET — chercher par téléphone  ← ROUTE MANQUANTE AJOUTÉE
-// ⚠️ DOIT être avant /patients/:id sinon Express confond "phone" avec un :id
+// ⚠️ Avant /patients/:id sinon Express prend "phone" pour un :id
 router.get('/patients/phone/:phone', async (req, res) => {
   try {
     const patient = await findPatientByPhone(req.params.phone);
@@ -126,7 +129,6 @@ router.get('/patients/phone/:phone', async (req, res) => {
   }
 });
 
-// GET — tous les patients
 router.get('/patients', async (req, res) => {
   try {
     const limit = parseInt(req.query.limit) || 100;
@@ -136,7 +138,6 @@ router.get('/patients', async (req, res) => {
   }
 });
 
-// GET — patient par ID
 router.get('/patients/:id', async (req, res) => {
   try {
     const patient = await getPatientById(req.params.id);
@@ -147,11 +148,10 @@ router.get('/patients/:id', async (req, res) => {
   }
 });
 
-// PUT — modifier un patient
 router.put('/patients/:id', async (req, res) => {
   try {
-    const { name, email, phone } = req.body;
-    const updated = await updatePatient(req.params.id, { name, email, phone });
+    const { name, email, phone, address } = req.body;
+    const updated = await updatePatient(req.params.id, { name, email, phone, address });
     if (!updated) return res.status(404).json({ error: 'Patient introuvable' });
     res.json({ success: true, patient: updated });
   } catch (err) {
@@ -159,7 +159,6 @@ router.put('/patients/:id', async (req, res) => {
   }
 });
 
-// DELETE — supprimer un patient
 router.delete('/patients/:id', async (req, res) => {
   try {
     const deleted = await deletePatient(req.params.id);
@@ -169,20 +168,13 @@ router.delete('/patients/:id', async (req, res) => {
     res.status(500).json({ error: err.message });
   }
 });
+
 // ══════════════════════════════════════════════════════
 // DISPONIBILITÉS
 // ══════════════════════════════════════════════════════
 
-/**
- * GET /api/disponibilites?doctor_id=1&date=2026-04-15
- * Retourne les créneaux libres de 30 min pour un médecin à une date.
- */
 router.get('/disponibilites', getCreneauxLibres);
 
-/**
- * GET /api/disponibilite/:doctorId/:date
- * Retourne les plages horaires brutes (table disponibilite).
- */
 router.get('/disponibilite/:doctorId/:date', async (req, res) => {
   try {
     res.json(await getDisponibilite(req.params.doctorId, req.params.date));
@@ -191,13 +183,6 @@ router.get('/disponibilite/:doctorId/:date', async (req, res) => {
   }
 });
 
-/**
- * POST /api/syncDisponibilite
- * Enregistre les horaires de travail d'un médecin pour un jour.
- *
- * À appeler une fois par médecin par jour pour initialiser la table disponibilite.
- * Body : { "doctorId": 1, "jour": "Lundi", "heureDebut": "09:00:00", "heureFin": "18:00:00" }
- */
 router.post('/syncDisponibilite', async (req, res) => {
   try {
     const { doctorId, jour, heureDebut, heureFin } = req.body;
@@ -220,7 +205,6 @@ router.post('/syncDisponibilite', async (req, res) => {
 /**
  * POST /api/appointments
  * Crée un RDV simple dans MySQL (sans Google Calendar).
- * Body : { "patientId", "doctorId", "date", "time", "reason" }
  */
 router.post('/appointments', async (req, res) => {
   try {
@@ -238,18 +222,6 @@ router.post('/appointments', async (req, res) => {
 /**
  * POST /api/rdv/creer
  * Point d'entrée principal appelé par Python (api_client.py).
- *
- * Flux :
- *   1. Vérifie que le médecin existe
- *   2. Vérifie que le créneau est libre
- *   3. findOrCreatePatient → lie le RDV à la table patient
- *   4. Crée l'événement Google Calendar (avec CABINET_TZ)
- *   5. Insert MySQL appointments avec patient_id
- *   6. Log dans sync_log
- *
- * Body : { "doctor_id", "date", "heure", "nom_patient", "telephone", "reason" }
- *
- * Erreur 409 si créneau déjà pris (double réservation impossible).
  */
 router.post('/rdv/creer', async (req, res) => {
   try {
@@ -273,22 +245,150 @@ router.post('/rdv/creer', async (req, res) => {
   }
 });
 
+// ─── 🆕 Modification / Annulation / Lecture de RDV ────────────────────
+
+/**
+ * PUT /api/appointments/:id
+ * Modifie un RDV existant (date, heure et/ou motif).
+ * Body : { "date"?: "YYYY-MM-DD", "time"?: "HH:MM:SS", "reason"?: "..." }
+ */
+router.put('/appointments/:id', async (req, res) => {
+  try {
+    const id = parseInt(req.params.id, 10);
+    if (!Number.isInteger(id) || id <= 0) {
+      return res.status(400).json({ success: false, message: 'ID de RDV invalide' });
+    }
+
+    const { date, time, reason } = req.body || {};
+    if (!date && !time && !reason) {
+      return res.status(400).json({
+        success: false,
+        message: 'Aucun champ à modifier (date, time ou reason requis)',
+      });
+    }
+
+    const result = await updateAppointment(id, { date, time, reason });
+    const status = result.success
+      ? 200
+      : (result.error_code === 'NOT_FOUND' ? 404
+        : result.error_code === 'SLOT_BUSY' ? 409
+        : 400);
+    res.status(status).json(result);
+  } catch (err) {
+    console.error('[ROUTE PUT /appointments/:id] :', err.message);
+    res.status(500).json({ success: false, message: err.message });
+  }
+});
+
+/**
+ * PATCH /api/appointments/:id/cancel
+ * Annule un RDV existant.
+ */
+router.patch('/appointments/:id/cancel', async (req, res) => {
+  try {
+    const id = parseInt(req.params.id, 10);
+    if (!Number.isInteger(id) || id <= 0) {
+      return res.status(400).json({ success: false, message: 'ID de RDV invalide' });
+    }
+
+    const result = await cancelAppointment(id);
+    const status = result.success
+      ? 200
+      : (result.error_code === 'NOT_FOUND' ? 404 : 400);
+    res.status(status).json(result);
+  } catch (err) {
+    console.error('[ROUTE PATCH /appointments/:id/cancel] :', err.message);
+    res.status(500).json({ success: false, message: err.message });
+  }
+});
+
+/**
+ * GET /api/appointments/patient/:patientId
+ * Retourne les RDV actifs (futurs et non annulés) d'un patient.
+ * Indispensable au LLM pour identifier le RDV à modifier/annuler.
+ */
+router.get('/appointments/patient/:patientId', async (req, res) => {
+  try {
+    const patientId = parseInt(req.params.patientId, 10);
+    const rdvs = await getActiveAppointmentsByPatient(patientId);
+    res.json(rdvs);
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// ══════════════════════════════════════════════════════
+// CABINET CONFIG (🆕 — brancher le contrôleur existant)
+// ══════════════════════════════════════════════════════
+
+router.get('/config',          configCtrl.getAll);
+router.get('/config/:cle',     configCtrl.getOne);
+router.put('/config/:cle',     configCtrl.updateOne);
+router.post('/config/bulk',    configCtrl.bulk);
+
+// ══════════════════════════════════════════════════════
+// CONVERSATIONS (🆕)
+// ══════════════════════════════════════════════════════
+
+/**
+ * POST /api/conversations/save
+ * Enregistrement batch d'une conversation complète + ses messages.
+ * Appelé par le pipeline Python à la fin de chaque appel.
+ *
+ * Body : {
+ *   "phoneNumber":  "+216...",
+ *   "patientId":    42,                 // null si patient non identifié
+ *   "duration":     185,                // secondes
+ *   "summary":      "Demande de RDV",   // optionnel
+ *   "recordingUrl": null,               // optionnel
+ *   "messages": [
+ *     { "role": "assistant", "content": "Bonjour, comment puis-je vous aider ?" },
+ *     { "role": "user",      "content": "Je voudrais un rendez-vous." },
+ *     ...
+ *   ]
+ * }
+ */
+router.post('/conversations/save', async (req, res) => {
+  try {
+    const result = await saveFullConversation(req.body || {});
+    res.status(201).json({ success: true, ...result });
+  } catch (err) {
+    console.error('[ROUTE POST /conversations/save] :', err.message);
+    res.status(500).json({ success: false, message: err.message });
+  }
+});
+
+router.get('/conversations', async (req, res) => {
+  try {
+    const limit = parseInt(req.query.limit) || 50;
+    res.json(await getAllConversations(limit));
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+router.get('/conversations/:id', async (req, res) => {
+  try {
+    const conv = await getConversationById(req.params.id);
+    if (!conv) return res.status(404).json({ error: 'Conversation introuvable' });
+    res.json(conv);
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+router.get('/conversations/patient/:patientId', async (req, res) => {
+  try {
+    res.json(await getConversationsByPatient(req.params.patientId));
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
 // ══════════════════════════════════════════════════════
 // MISTRAL — analyse d'intention
 // ══════════════════════════════════════════════════════
 
-/**
- * POST /api/mistral
- * Analyse une transcription avec Mistral via Ollama.
- * Injecte automatiquement la liste des médecins réels depuis MySQL dans le prompt.
- *
- * Body : {
- *   "transcription": "je voudrais un rendez-vous demain",
- *   "history": [{ "role": "user", "content": "..." }, ...]   // optionnel, multi-tour
- * }
- *
- * Réponse : { "result": { intention, doctor_id, doctor_name, date_souhaitee, ... } }
- */
 router.post('/mistral', async (req, res) => {
   const { transcription, history } = req.body;
 
@@ -306,14 +406,9 @@ router.post('/mistral', async (req, res) => {
 });
 
 // ══════════════════════════════════════════════════════
-// SYNC GOOGLE CALENDAR — déclenchement manuel
+// SYNC GOOGLE CALENDAR
 // ══════════════════════════════════════════════════════
 
-/**
- * POST /api/sync
- * Déclenche manuellement la synchronisation Google Calendar → MySQL.
- * La sync automatique tourne déjà en cron toutes les 15 minutes.
- */
 router.post('/sync', async (req, res) => {
   try {
     await syncDisponibilites();
@@ -327,10 +422,6 @@ router.post('/sync', async (req, res) => {
 // SYNC LOGS
 // ══════════════════════════════════════════════════════
 
-/**
- * GET /api/logs?limit=20
- * Retourne les derniers logs de synchronisation et de création de RDV.
- */
 router.get('/logs', async (req, res) => {
   try {
     const limit = parseInt(req.query.limit) || 20;

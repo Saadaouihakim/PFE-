@@ -1,26 +1,24 @@
-# Ignorer les modèles LLM (fichiers lourds)
-llm/
+mon_modele_e5/
 models/
-*.gguf
 *.bin
 *.safetensors
-*.pt
-*.pth
-*.onnx
-Modelfile
-
-# Ignorer les logs
-logs/
-
-# Ignorer les credentials sensibles
-credentials/
-
-# Ignorer les fichiers temporaires
+sentencepiece.bpe.model
+tokenizer.json
+tokenizer_config.json
+special_tokens_map.json
+sentence_bert_config.json
+*.tar.gz
+*.zip
+voskenv/
+venv/
+tts-env/
+venv_coqui/
 __pycache__/
 *.pyc
 *.pyo
+logs/
+*.log
+vad_wavs/
 .env
-*.zip
-
-# Ignorer les données volumineuses
-*.csv
+Modelfile
+model.safetensors

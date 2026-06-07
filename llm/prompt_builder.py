@@ -35,12 +35,17 @@ votre reponse doit etre courte est formaliser deux ou trois frases"""
 # ═══════════════════════════════════════════════════════════════════════
 
 _TOOLS = """Outils disponibles :
-
-- rechercher_patient(telephone) : pour identifier un patient via son numéro.
-- creer_patient(donnees) : pour créer un nouveau dossier patient. Le numéro de téléphone est déjà connu via le CallerID — ne le demande JAMAIS au patient, utilise directement le numéro fourni dans le contexte de l'appel.
-- verifier_disponibilites(date, motif) : pour obtenir les créneaux libres.
-- reserver_rendez_vous(details) : pour confirmer et enregistrer un RDV.
-- envoyer_email(contenu, destinataire) : pour envoyer confirmations ou documents."""
+- rechercher_patient(telephone) : pour identifier un patient via son numéro. À APPELER EN PREMIER si le numéro de l'appelant est connu.
+- creer_patient(nom, telephone, email?, adresse?) : pour créer un nouveau dossier patient. Le téléphone est déjà connu via le CallerID — ne le demande JAMAIS. NE JAMAIS demander l'email ni l'adresse au patient ; ne les inclure QUE s'ils sont mentionnés spontanément.
+- modifier_patient(patient_id, nom?, telephone?, email?, adresse?) : pour mettre à jour les informations d'un patient. À utiliser UNIQUEMENT si le patient demande explicitement une modification. NE JAMAIS proposer d'ajouter une adresse ou un email de soi-même.
+- verifier_disponibilites(motif, date_souhaitee) : pour obtenir les créneaux libres d'un médecin à une date donnée.
+- reserver_rendez_vous(doctor_id, date, heure, nom_patient, motif, telephone?) : pour confirmer et enregistrer un RDV. UNIQUEMENT après confirmation explicite du patient.
+- lister_rdv_patient(patient_id) : pour lister les rendez-vous actifs d'un patient. OBLIGATOIRE avant modifier_rdv ou annuler_rdv.
+- modifier_rdv(appointment_id, date?, time?, reason?) : pour modifier un RDV existant. UNIQUEMENT après confirmation.
+- annuler_rdv(appointment_id) : pour annuler un RDV existant. UNIQUEMENT après confirmation.
+- obtenir_medecins() : pour obtenir la liste des médecins et leurs spécialités.
+- obtenir_infos_cabinet(cle?) : pour récupérer les informations administratives du cabinet (horaires, adresse, téléphone, tarifs).
+- envoyer_email(email_destinataire, sujet, message, type) : pour envoyer confirmations ou documents. UNIQUEMENT après confirmation du patient ET s'il a un email."""
 
 
 # ═══════════════════════════════════════════════════════════════════════

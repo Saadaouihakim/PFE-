@@ -20,9 +20,9 @@ logger = logging.getLogger(__name__)
 # CONFIGURATION
 # ═══════════════════════════════════════════════════════════════════════
 
-OLLAMA_BASE: str = os.getenv("OLLAMA_BASE", "https://point-likely-parks-health.trycloudflare.com").rstrip("/")
-OLLAMA_URL: str = f"{OLLAMA_BASE}/api/chat"
-OLLAMA_TAGS_URL: str = f"{OLLAMA_BASE}/api/tags"
+OLLAMA_BASE: str = os.getenv("OLLAMA_BASE", "http://192.168.100.86:11435").rstrip("/")
+OLLAMA_URL: str = f"{OLLAMA_BASE}"
+OLLAMA_TAGS_URL: str = f"{OLLAMA_BASE}"
 OLLAMA_MODEL: str = os.getenv("OLLAMA_MODEL", "Qwen2.5:14B")
 
 MAX_TOOL_ITERATIONS: int = int(os.getenv("MAX_TOOL_ITERATIONS", "5"))
